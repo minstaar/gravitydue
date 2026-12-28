@@ -1,5 +1,10 @@
 # 변경 내역
 
+## v1.1.4
+
+- Microsoft Store 업데이트 이후 실행 중이던 위젯이 다시 켜질 수 있도록 개선했습니다. 이번 버전을 설치한 이후의 업데이트부터 적용됩니다.
+- GitHub 설치본에는 기능상 변경이 없습니다. Microsoft Store와 버전을 맞추기 위한 릴리스입니다.
+
 ## [v1.1.3](https://github.com/minstaar/gravitydue/releases/tag/v1.1.3)
 
 - 위젯을 불러오는 단축키를 `설정 → 단축키`에서 바꾸거나 끌 수 있습니다. 기본값은 그대로 `Ctrl` + `Alt` + `G`입니다.
