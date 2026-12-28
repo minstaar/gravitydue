@@ -1,6 +1,6 @@
 //! Microsoft Store(MSIX)로 설치된 앱에서만 달라지는 것들.
 //!
-//! 실행 파일은 NSIS 설치본과 같습니다. 갈라지는 자리는 셋뿐입니다.
+//! 실행 파일은 NSIS 설치본과 같습니다. 갈라지는 자리는 넷뿐입니다.
 //!
 //! - **자동 시작.** MSIX 앱이 HKCU\...\Run에 쓴 값은 앱 전용 레지스트리로
 //!   돌려집니다. 앱은 '켜졌다'고 읽는데 Windows는 그 값을 보지 못해 로그인할 때
@@ -8,6 +8,8 @@
 //! - **알림.** NSIS 설치본은 시작 메뉴 바로가기에 적힌 AppUserModelID로 알림을
 //!   보냅니다. 패키지 앱에는 그 ID가 없으므로 패키지의 ID로 보냅니다.
 //! - **업데이트.** 스토어가 합니다. lib.rs가 업데이터를 아예 붙이지 않습니다.
+//! - **업데이트 뒤 다시 켜기.** 스토어는 켜져 있는 앱을 닫고 업데이트하는데,
+//!   미리 등록해 둔 앱만 다시 켜 줍니다. NSIS 설치본은 설치 파일이 다시 켭니다.
 
 use std::path::Path;
 use std::sync::OnceLock;
@@ -39,7 +41,7 @@ fn is_inside(exe: &Path, package: &Path) -> bool {
     }
 }
 
-pub use platform::{autostart_enabled, notify, set_autostart};
+pub use platform::{autostart_enabled, notify, register_restart, set_autostart};
 
 #[cfg(windows)]
 mod platform {
@@ -53,6 +55,9 @@ mod platform {
     };
     use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS};
     use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackagePath;
+    use windows_sys::Win32::System::Recovery::{
+        RegisterApplicationRestart, RESTART_NO_CRASH, RESTART_NO_HANG, RESTART_NO_REBOOT,
+    };
 
     /// windows/msix/AppxManifest.xml의 desktop:StartupTask TaskId와 같아야 합니다.
     const STARTUP_TASK_ID: &str = "GravityDueStartup";
@@ -116,6 +121,24 @@ mod platform {
         })
     }
 
+    /// 업데이트가 앱을 닫은 경우에만 다시 켭니다. 비정상 종료와 응답 없음은
+    /// 되풀이될 수 있어 뺐고, PC가 다시 시작된 뒤에 켤지는 사용자가 고른 자동
+    /// 실행이 정합니다. 사용자가 직접 종료한 앱은 Windows가 다시 켜지 않습니다.
+    pub(super) const RESTART_FLAGS: u32 = RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_REBOOT;
+
+    /// 스토어가 업데이트하려고 앱을 닫으면 업데이트한 뒤 다시 켜 달라고 Windows에
+    /// 등록합니다. 등록은 이 프로세스에만 붙어 있어 앱이 끝나면 사라집니다.
+    ///
+    /// 문서에는 켜진 지 60초가 안 된 앱은 다시 켜지 않는다고 나옵니다.
+    /// <https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-registerapplicationrestart>
+    pub fn register_restart() -> Result<(), String> {
+        let result = unsafe { RegisterApplicationRestart(std::ptr::null(), RESTART_FLAGS) };
+        if result < 0 {
+            return Err(format!("0x{result:08X}"));
+        }
+        Ok(())
+    }
+
     pub fn notify(title: &str, body: &str) -> Result<(), String> {
         show_toast(title, body).map_err(|e| e.to_string())
     }
@@ -153,6 +176,10 @@ mod platform {
         Err(ONLY_WINDOWS.into())
     }
 
+    pub fn register_restart() -> Result<(), String> {
+        Err(ONLY_WINDOWS.into())
+    }
+
     pub fn notify(_title: &str, _body: &str) -> Result<(), String> {
         Err(ONLY_WINDOWS.into())
     }
@@ -187,5 +214,36 @@ mod tests {
             Path::new("/apps/GravityDue2/gravitydue.exe"),
             Path::new("/apps/GravityDue"),
         ));
+    }
+
+    /// Windows에 남은 등록을 다시 읽어 봅니다. 업데이트만 다시 켜는 이유여야 합니다
+    #[cfg(windows)]
+    #[test]
+    fn restart_is_registered_for_updates_only() {
+        use windows_sys::Win32::System::Recovery::{
+            GetApplicationRestartSettings, UnregisterApplicationRestart, RESTART_NO_PATCH,
+        };
+
+        super::register_restart().unwrap();
+
+        // GetCurrentProcess()가 돌려주는 값입니다.
+        let this_process = -1isize as windows_sys::Win32::Foundation::HANDLE;
+        let mut command_line = [0u16; 1024];
+        let mut len = command_line.len() as u32;
+        let mut flags = 0u32;
+        let result = unsafe {
+            GetApplicationRestartSettings(
+                this_process,
+                command_line.as_mut_ptr(),
+                &mut len,
+                &mut flags,
+            )
+        };
+        unsafe { UnregisterApplicationRestart() };
+
+        assert_eq!(result, 0);
+        assert_eq!(command_line[0], 0);
+        assert_eq!(flags, super::platform::RESTART_FLAGS);
+        assert_eq!(flags & RESTART_NO_PATCH, 0);
     }
 }

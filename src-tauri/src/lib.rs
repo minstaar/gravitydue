@@ -719,6 +719,16 @@ pub fn run() {
                 log::error!("{file} 파일이 손상되어 있었습니다: {how:?}");
             }
 
+            // 이미 켜진 위젯이 있으면 single-instance가 setup 전에 끝내므로, 여기까지
+            // 온 프로세스만 등록합니다. 실패해도 업데이트 뒤에 다시 켜지지 않을
+            // 뿐이라 로그만 남기고 계속합니다.
+            if packaged::is_packaged() {
+                match packaged::register_restart() {
+                    Ok(()) => log::info!("업데이트 뒤 다시 켜기를 등록했습니다"),
+                    Err(err) => log::warn!("업데이트 뒤 다시 켜기를 등록하지 못했습니다: {err}"),
+                }
+            }
+
             // 캘린더 주소를 둘 파일의 자리를 알려 줍니다.
             //
             // macOS에서만 씁니다. 키체인이 앱을 코드 서명으로 식별하는데 우리는
